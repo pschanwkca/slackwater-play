@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SLACKWATER</title><meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#0e0c0a">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SLACKWATER"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:title" content="SLACKWATER"><meta property="og:description" content="A private 3v3 bomb-defusal shooter. You need the password to play."><meta property="og:image" content="https://pschanwkca.github.io/slackwater-play/app/preview.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="app/icon-180.png"><link rel="icon" href="app/icon-192.png">
+<style id="gs">*{box-sizing:border-box;margin:0}html,body{height:100%;background:#0e0c0a}#gate{position:fixed;inset:0;overflow:auto;display:grid;place-items:center start;padding:max(24px,env(safe-area-inset-top)) max(7vw,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(7vw,env(safe-area-inset-left));background:linear-gradient(90deg,#0e0c0af5 20%,#0e0c0a99),url(app/preview.jpg) 70% 50%/cover;color:#f3ece0;font:500 18px/1.4 system-ui,sans-serif}#gate form{width:min(420px,100%)}#gate img{width:72px;height:72px;border-radius:16px;display:block}#gate h1{font-size:34px;line-height:1.1;letter-spacing:.01em;margin:18px 0 6px}#gate label{display:block;color:#f3ece0cc}#gate input{width:100%;height:52px;margin:14px 0 10px;padding:0 14px;font:inherit;font-size:20px;color:#14110e;background:#f3ece0;border:0;border-radius:0}#gate button{width:100%;height:54px;font:inherit;font-weight:700;font-size:20px;color:#14110e;background:#f08a2c;border:0;border-radius:0}#gate :is(input,button):focus-visible{outline:3px solid #37c2b8;outline-offset:2px}#gate button:disabled{opacity:.6}#gate p{min-height:28px;margin-top:12px;color:#ffb199}</style></head>
+<body><canvas id="c"></canvas><div id="ui"></div><div id="gate" hidden><form><img src="app/icon-192.png" alt=""><h1>SLACKWATER</h1><label for="pw">Enter the password you were given.</label><input id="pw" type="text" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" required><button>Play</button><p role="alert"></p></form></div>
+<script type="module">
+const SALT = 'slackwater-play-1', BUILD = '405a13e56c0a', ROUNDS = 600000, STORE = 'slackwater-key';
+const $ = s => document.querySelector(s), enc = new TextEncoder(), gate = $('#gate'), note = $('#gate p'), btn = $('#gate button'), get = window.fetch.bind(window);
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const nameOf = async p => 'd/' + hex(await crypto.subtle.digest('SHA-256', enc.encode(BUILD + '/' + p))).slice(0, 24);
+const derive = async pw => crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(SALT), iterations: ROUNDS }, await crypto.subtle.importKey('raw', enc.encode(pw.toLowerCase().replace(/[^a-z0-9]/g, '')), 'PBKDF2', false, ['deriveBits']), 256);
+const TYPE = { webp: 'image/webp', js: 'text/javascript', css: 'text/css' };
+async function open(key, path) { // download one file and unlock it
+  const r = await get(await nameOf(path)); if (!r.ok) throw new Error('download');
+  const b = await r.arrayBuffer(); return new Response(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, key, b.slice(12)), { headers: { 'content-type': TYPE[path.split('.').pop()] || 'application/octet-stream' } });
+}
+async function start(bits) {
+  const key = await crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['decrypt']);
+  const css = await (await open(key, 'game.css')).text(); // fails here if the password is wrong
+  try { localStorage.setItem(STORE, hex(bits)); } catch {}
+  const js = await (await open(key, 'game.js')).blob(), fail = () => { const e = $('#lt'); if (e) e.textContent = document.createElement('canvas').getContext('webgl2') ? 'The game could not finish loading. Reload the page to try again.' : 'This browser has WebGL 2 turned off. Use a current version of Safari, Chrome, Edge or Firefox.'; };
+  window.fetch = (u, o) => typeof u === 'string' && /^(\.\/)?(tex|models)\//.test(u) ? open(key, u.replace(/^\.\//, '')) : get(u, o);
+  $('#gs').remove(); gate.remove(); document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+  addEventListener('error', fail); addEventListener('unhandledrejection', fail); import(URL.createObjectURL(js)).catch(fail);
+}
+async function attempt(bits, quiet) {
+  btn.disabled = true; note.textContent = '';
+  try { await start(await bits); return true; } catch (e) {
+    btn.disabled = false; gate.hidden = false; if (e.message === 'download' || e instanceof TypeError) note.textContent = 'Could not download the game. Check your connection and try again.';
+    else if (!quiet) { note.textContent = 'That password is not right. Check it and try again.'; $('#pw').select(); }
+  }
+}
+$('#gate form').addEventListener('submit', e => { e.preventDefault(); btn.textContent = 'Checking'; attempt(derive($('#pw').value)).then(() => btn.textContent = 'Play'); });
+let saved; try { saved = localStorage.getItem(STORE); } catch {}
+const link = decodeURIComponent(location.hash.slice(1)); // a link ending in #password unlocks by itself
+if (!crypto.subtle) { gate.hidden = false; note.textContent = 'This page needs a secure (https) address.'; }
+else if (!(saved && await attempt(Uint8Array.from(saved.match(/../g), x => parseInt(x, 16)), true)) && link) await attempt(derive(link)); else if (!saved) gate.hidden = false;
+if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+</script></body></html>
